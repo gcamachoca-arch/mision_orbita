@@ -1,0 +1,543 @@
+# ==============================================================================
+# Archivo: mision_orbita.py
+# Curso: SOFT-01 Principios de Programación 1
+# Integrantes: Gabriel Bravo Castillo
+# Fecha: 30/11/2026        Versión: 1.0
+# Descripción: Sistema integrado Misión Órbita (simulador de exploración
+#              espacial que gestiona planificación, viaje, exploración,
+#              regreso, supervivencia y reporte histórico de misiones).
+# ------------------------------------------------------------------------------
+# DECLARACIÓN DE CONSTANTES
+# ------------------------------------------------------------------------------
+
+# Tuplas fijas de datos del sistema
+DESTINOS = (("Luna", 3), ("Marte", 5), ("Europa", 7))
+
+# Cada actividad: (nombre, combustible, energía, provisiones, puntos)
+ACTIVIDADES = (
+    ("Analizar terreno", 0, 8, 0, 10),
+    ("Recolectar muestra", 0, 12, 2, 20),
+    ("Realizar observación", 0, 5, 0, 8),
+    ("Sobrevolar la zona", 15, 3, 0, 25),
+)
+
+RECURSOS = ("combustible", "oxígeno", "energía", "provisiones")
+RECURSOS_VITALES = ("oxígeno", "energía", "provisiones")
+RESULTADOS = (
+    "Regreso exitoso",
+    "Regreso interrumpido",
+    "Tripulación varada",
+    "No autorizada",
+    "No planificada",
+)
+
+# Columnas de DESTINOS: (nombre, dias)
+DES_NOMBRE = 0
+DES_DIAS = 1
+
+# Columnas de ACTIVIDADES: (nombre, combustible, energía, provisiones, puntos)
+ACT_NOMBRE = 0
+ACT_COMBUSTIBLE = 1
+ACT_ENERGIA = 2
+ACT_PROVISIONES = 3
+ACT_PUNTOS = 4
+
+# Posición de cada recurso en las listas recursos, requeridos y consumo
+COMBUSTIBLE = 0
+OXIGENO = 1
+ENERGIA = 2
+PROVISIONES = 3
+
+# Columnas de la matriz bitacora: [numero, actividad, puntos]
+BIT_NUMERO = 0
+BIT_ACTIVIDAD = 1
+BIT_PUNTOS = 2
+
+# Columnas de la matriz historial: [numero, nombre, destino, resultado, puntos]
+MIS_NUMERO = 0
+MIS_NOMBRE = 1
+MIS_DESTINO = 2
+MIS_RESULTADO = 3
+MIS_PUNTOS = 4
+
+# Constantes numéricas para fórmulas de planificación y consumo
+TRAYECTOS_TOTALES = 2
+CONSUMO_DIARIO_COMBUSTIBLE = 8
+CONSUMO_DIARIO_OXIGENO_POR_TRIP = 2
+CONSUMO_DIARIO_ENERGIA = 5
+CONSUMO_DIARIO_PROVISIONES_POR_TRIP = 1
+
+RESERVA_COMBUSTIBLE = 10
+OXIGENO_EMERGENCIA = 5
+ENERGIA_EXPLORACION = 10
+PROVISIONES_ADICIONALES = 3
+MARGEN_MINIMO_COMBUSTIBLE = 10
+
+# Constantes de opciones de menú
+OPCION_MINIMA_DESTINO = 1
+OPCION_FINALIZAR_EXPLORACION = len(ACTIVIDADES) + 1
+OPCION_MENU_EJECUTAR = 1
+OPCION_MENU_HISTORIAL = 2
+OPCION_MENU_SALIR = 3
+ACTIVIDAD_MUESTRA = "Recolectar muestra"
+
+
+# ------------------------------------------------------------------------------
+# COMPONENTE A: PREPARACIÓN Y AUTORIZACIÓN
+# ------------------------------------------------------------------------------
+
+def mostrar_destinos():
+    # Salida de resultados: lista numerada de destinos disponibles
+    print("Destinos disponibles:")
+    for i in range(len(DESTINOS)):
+        nombre = DESTINOS[i][DES_NOMBRE]
+        dias = DESTINOS[i][DES_DIAS]
+        print(f"{i + 1}. {nombre} ({dias} días)")
+
+
+def leer_recursos():
+    # Entrada de datos: solicita al usuario cada recurso en orden
+    disponibles = []
+    for recurso in RECURSOS:
+        cantidad = int(input(f"Cantidad disponible de {recurso}: "))
+        disponibles.append(cantidad)
+    return disponibles
+
+
+def calcular_requeridos(dias_viaje, tripulantes):
+    # Procesamiento: calcula recursos requeridos para ida, regreso y reservas
+    comb_req = (
+        dias_viaje * CONSUMO_DIARIO_COMBUSTIBLE * TRAYECTOS_TOTALES
+        + RESERVA_COMBUSTIBLE
+    )
+    oxi_req = (
+        dias_viaje * CONSUMO_DIARIO_OXIGENO_POR_TRIP * TRAYECTOS_TOTALES * tripulantes
+        + OXIGENO_EMERGENCIA
+    )
+    ene_req = (
+        dias_viaje * CONSUMO_DIARIO_ENERGIA * TRAYECTOS_TOTALES
+        + ENERGIA_EXPLORACION
+    )
+    prov_req = (
+        dias_viaje * tripulantes * TRAYECTOS_TOTALES
+        + PROVISIONES_ADICIONALES
+    )
+    requeridos = [comb_req, oxi_req, ene_req, prov_req]
+    return requeridos
+
+
+def mostrar_resumen(
+    nombre_mision, nombre_destino, dias_viaje, tripulantes, disponibles, requeridos
+):
+    # Salida de resultados: imprime datos de planificación y margen de combustible
+    print(f"Misión: {nombre_mision}")
+    print(f"Destino: {nombre_destino}")
+    print(f"Duración del viaje de ida: {dias_viaje} días")
+    print(f"Tripulantes: {tripulantes}")
+
+    for i in range(len(RECURSOS)):
+        nombre_rec = RECURSOS[i].capitalize()
+        print(
+            f"{nombre_rec}: disponible {disponibles[i]} | requerido {requeridos[i]}"
+        )
+
+    margen = disponibles[COMBUSTIBLE] - requeridos[COMBUSTIBLE]
+    print(f"Margen adicional de combustible: {margen} unidades")
+
+    # Decisión: advertencia si el margen adicional de combustible es bajo
+    if margen < MARGEN_MINIMO_COMBUSTIBLE:
+        print("Advertencia: el margen adicional de combustible es bajo.")
+
+
+def autorizar_lanzamiento(disponibles, requeridos):
+    # Procesamiento y decisión: verifica que cada recurso disponible alcance
+    autorizado = True
+    for i in range(len(RECURSOS)):
+        if disponibles[i] < requeridos[i]:
+            autorizado = False
+    return autorizado
+
+
+# ------------------------------------------------------------------------------
+# COMPONENTE B: VIAJE DE IDA Y CONTROL DE CONSUMO
+# ------------------------------------------------------------------------------
+
+def calcular_consumo_diario(tripulantes):
+    # Procesamiento: calcula el consumo diario según la cantidad de tripulantes
+    comb_dia = CONSUMO_DIARIO_COMBUSTIBLE
+    oxi_dia = CONSUMO_DIARIO_OXIGENO_POR_TRIP * tripulantes
+    ene_dia = CONSUMO_DIARIO_ENERGIA
+    prov_dia = CONSUMO_DIARIO_PROVISIONES_POR_TRIP * tripulantes
+    consumo = [comb_dia, oxi_dia, ene_dia, prov_dia]
+    return consumo
+
+
+def viajar_al_destino(recursos, dias_viaje, tripulantes):
+    # Procesamiento: descuento directo del viaje de ida (alcance 1 o 2 personas)
+    consumo = calcular_consumo_diario(tripulantes)
+    for i in range(len(RECURSOS)):
+        recursos[i] = recursos[i] - consumo[i] * dias_viaje
+    return recursos
+
+
+def recursos_alcanzan(recursos, consumo):
+    # Decisión: comprueba si los cuatro recursos alcanzan para un día más
+    alcanzan = True
+    for i in range(len(RECURSOS)):
+        if recursos[i] < consumo[i]:
+            alcanzan = False
+    return alcanzan
+
+
+def simular_trayecto(recursos, dias, tripulantes):
+    # Procesamiento: simula el trayecto día a día mientras haya días y recursos
+    consumo = calcular_consumo_diario(tripulantes)
+    dias_completados = 0
+    puede_continuar = True
+
+    while dias_completados < dias and puede_continuar:
+        if recursos_alcanzan(recursos, consumo):
+            for i in range(len(RECURSOS)):
+                recursos[i] = recursos[i] - consumo[i]
+            dias_completados = dias_completados + 1
+            print(
+                f"Día {dias_completados} | "
+                f"Combustible: {recursos[COMBUSTIBLE]} | "
+                f"Oxígeno: {recursos[OXIGENO]} | "
+                f"Energía: {recursos[ENERGIA]} | "
+                f"Provisiones: {recursos[PROVISIONES]}"
+            )
+        else:
+            puede_continuar = False
+
+    return dias_completados
+
+
+def mostrar_recursos(recursos):
+    # Salida de resultados: imprime el inventario actual de recursos
+    print("Recursos restantes:")
+    for i in range(len(RECURSOS)):
+        nombre_rec = RECURSOS[i].capitalize()
+        print(f"- {nombre_rec}: {recursos[i]} unidades")
+
+
+# ------------------------------------------------------------------------------
+# COMPONENTE C: EXPLORACIÓN CON BITÁCORA
+# ------------------------------------------------------------------------------
+
+def mostrar_menu_actividades():
+    # Salida de resultados: lista de actividades científicas y opción de salida
+    for i in range(len(ACTIVIDADES)):
+        print(f"{i + 1}. {ACTIVIDADES[i][ACT_NOMBRE]}")
+    print(f"{OPCION_FINALIZAR_EXPLORACION}. Finalizar exploración")
+
+
+def explorar(recursos):
+    # Procesamiento y entrada de datos: ciclo interactivo de actividades científicas
+    bitacora = []
+    continuar_explorando = True
+
+    while continuar_explorando:
+        mostrar_menu_actividades()
+        opcion = int(input("Seleccione una actividad: "))
+
+        if opcion == OPCION_FINALIZAR_EXPLORACION:
+            print("Exploración finalizada por la tripulación.")
+            continuar_explorando = False
+        elif opcion >= 1 and opcion <= len(ACTIVIDADES):
+            actividad = ACTIVIDADES[opcion - 1]
+            costo_comb = actividad[ACT_COMBUSTIBLE]
+            costo_ene = actividad[ACT_ENERGIA]
+            costo_prov = actividad[ACT_PROVISIONES]
+
+            # Decisión: verifica si alcanzan combustible, energía y provisiones
+            if (
+                recursos[COMBUSTIBLE] >= costo_comb
+                and recursos[ENERGIA] >= costo_ene
+                and recursos[PROVISIONES] >= costo_prov
+            ):
+                recursos[COMBUSTIBLE] = recursos[COMBUSTIBLE] - costo_comb
+                recursos[ENERGIA] = recursos[ENERGIA] - costo_ene
+                recursos[PROVISIONES] = recursos[PROVISIONES] - costo_prov
+
+                numero_act = len(bitacora) + 1
+                nombre_act = actividad[ACT_NOMBRE]
+                puntos_act = actividad[ACT_PUNTOS]
+
+                bitacora.append([numero_act, nombre_act, puntos_act])
+                print(
+                    f"Actividad realizada: {nombre_act}. "
+                    f"Puntos obtenidos: {puntos_act}"
+                )
+            else:
+                print(
+                    "Recursos insuficientes para realizar la actividad. "
+                    "La exploración finaliza."
+                )
+                continuar_explorando = False
+        else:
+            print("Opción no válida.")
+
+    return bitacora
+
+
+def contar_actividad(bitacora, nombre_actividad):
+    # Procesamiento: cuenta cuántas veces se realizó una actividad específica
+    contador = 0
+    for fila in bitacora:
+        if fila[BIT_ACTIVIDAD] == nombre_actividad:
+            contador = contador + 1
+    return contador
+
+
+def calcular_puntos(bitacora):
+    # Procesamiento: acumula el total de puntos científicos de la bitácora
+    total_puntos = 0
+    for fila in bitacora:
+        total_puntos = total_puntos + fila[BIT_PUNTOS]
+    return total_puntos
+
+
+def mostrar_resumen_exploracion(bitacora, recursos):
+    # Salida de resultados: resumen estadístico de exploración y recursos restantes
+    muestras = contar_actividad(bitacora, ACTIVIDAD_MUESTRA)
+    total_puntos = calcular_puntos(bitacora)
+    print(f"Actividades realizadas: {len(bitacora)}")
+    print(f"Muestras recolectadas: {muestras}")
+    print(f"Puntos científicos: {total_puntos}")
+    mostrar_recursos(recursos)
+
+
+# ------------------------------------------------------------------------------
+# COMPONENTE D: REGRESO Y SUPERVIVENCIA
+# ------------------------------------------------------------------------------
+
+def puede_regresar(recursos, dias_viaje):
+    # Decisión: verifica si el combustible alcanza para los días de regreso
+    combustible_necesario = dias_viaje * CONSUMO_DIARIO_COMBUSTIBLE
+    alcanza = recursos[COMBUSTIBLE] >= combustible_necesario
+    return alcanza
+
+
+def calcular_supervivencia(recursos, tripulantes):
+    # Procesamiento: días completos de supervivencia por cada recurso vital
+    dias_oxi = recursos[OXIGENO] // (
+        tripulantes * CONSUMO_DIARIO_OXIGENO_POR_TRIP
+    )
+    dias_ene = recursos[ENERGIA] // CONSUMO_DIARIO_ENERGIA
+    dias_prov = recursos[PROVISIONES] // (
+        tripulantes * CONSUMO_DIARIO_PROVISIONES_POR_TRIP
+    )
+    dias_por_recurso = [dias_oxi, dias_ene, dias_prov]
+    return dias_por_recurso
+
+
+def obtener_limitantes(dias_por_recurso, minimo):
+    # Procesamiento: identifica todos los recursos vitales iguales al mínimo
+    limitantes = []
+    for i in range(len(RECURSOS_VITALES)):
+        if dias_por_recurso[i] == minimo:
+            limitantes.append(RECURSOS_VITALES[i])
+    return limitantes
+
+
+def regresar(recursos, dias_viaje, tripulantes):
+    # Procesamiento y decisión: gestiona el viaje de regreso o el cálculo de varada
+    resultado = ""
+    if puede_regresar(recursos, dias_viaje):
+        dias_completados = simular_trayecto(recursos, dias_viaje, tripulantes)
+        if dias_completados == dias_viaje:
+            print("La tripulación regresó exitosamente a la Tierra.")
+            mostrar_recursos(recursos)
+            resultado = RESULTADOS[0]
+        else:
+            dia_interrupcion = dias_completados + 1
+            print(f"El regreso se interrumpió en el día {dia_interrupcion}.")
+            consumo = calcular_consumo_diario(tripulantes)
+            for i in range(len(RECURSOS)):
+                if recursos[i] < consumo[i]:
+                    print(f"Recurso insuficiente: {RECURSOS[i]}")
+            print("La tripulación no completó el regreso.")
+            resultado = RESULTADOS[1]
+    else:
+        print("La tripulación quedó varada en el destino.")
+        dias_por_recurso = calcular_supervivencia(recursos, tripulantes)
+        for i in range(len(RECURSOS_VITALES)):
+            print(f"Días por {RECURSOS_VITALES[i]}: {dias_por_recurso[i]}")
+        minimo = min(dias_por_recurso)
+        limitantes = obtener_limitantes(dias_por_recurso, minimo)
+        texto_limitantes = ", ".join(limitantes)
+        print(f"Supervivencia estimada: {minimo} días")
+        print(f"Recurso(s) limitante(s): {texto_limitantes}")
+        resultado = RESULTADOS[2]
+
+    return resultado
+
+
+# ------------------------------------------------------------------------------
+# COMPONENTE E: REPORTE FINAL ORDENADO
+# ------------------------------------------------------------------------------
+
+def obtener_puntos_actividad(fila):
+    # Procesamiento: función clave (key) para ordenar la bitácora por puntos
+    puntos = fila[BIT_PUNTOS]
+    return puntos
+
+
+def ordenar_bitacora(bitacora):
+    # Procesamiento: ordena una copia de la bitácora de mayor a menor puntaje
+    bitacora_ordenada = sorted(
+        bitacora, key=obtener_puntos_actividad, reverse=True
+    )
+    return bitacora_ordenada
+
+
+def mostrar_reporte(mision, bitacora):
+    # Salida de resultados: muestra el reporte final de la misión y su bitácora
+    print("=== REPORTE FINAL ===")
+    print(f"Misión: {mision[MIS_NOMBRE]}")
+    print(f"Destino: {mision[MIS_DESTINO]}")
+    print(f"Resultado: {mision[MIS_RESULTADO]}")
+    print(f"Puntos científicos: {mision[MIS_PUNTOS]}")
+    print("Bitácora de exploración (de mayor a menor puntaje):")
+
+    if len(bitacora) == 0:
+        print("Sin actividades registradas.")
+    else:
+        bitacora_ordenada = ordenar_bitacora(bitacora)
+        for fila in bitacora_ordenada:
+            print(
+                f"#{fila[BIT_NUMERO]} {fila[BIT_ACTIVIDAD]} - "
+                f"{fila[BIT_PUNTOS]} puntos"
+            )
+
+
+def ejecutar_mision(numero):
+    # Control general del ciclo completo de una misión espacial
+    print("=== PLANIFICACIÓN ===")
+    nombre_mision = input("Nombre de la misión: ")
+    tripulantes = int(input("Cantidad de tripulantes: "))
+    mostrar_destinos()
+    opcion_destino = int(input("Seleccione un destino: "))
+
+    bitacora = []
+    puntos_totales = 0
+
+    if opcion_destino < OPCION_MINIMA_DESTINO or opcion_destino > len(DESTINOS):
+        print("Opción de destino no válida. La misión no puede planificarse.")
+        nombre_destino = "Ninguno"
+        resultado = RESULTADOS[4]
+    else:
+        destino = DESTINOS[opcion_destino - 1]
+        nombre_destino = destino[DES_NOMBRE]
+        dias_viaje = destino[DES_DIAS]
+
+        recursos = leer_recursos()
+        requeridos = calcular_requeridos(dias_viaje, tripulantes)
+        mostrar_resumen(
+            nombre_mision,
+            nombre_destino,
+            dias_viaje,
+            tripulantes,
+            recursos,
+            requeridos,
+        )
+
+        if autorizar_lanzamiento(recursos, requeridos):
+            print("Lanzamiento autorizado.")
+
+            # Ejecución del viaje de ida (descuento directo)
+            print("=== VIAJE DE IDA ===")
+            recursos = viajar_al_destino(recursos, dias_viaje, tripulantes)
+            print(f"La nave llegó a {nombre_destino} en {dias_viaje} días.")
+            mostrar_recursos(recursos)
+
+            # Ejecución de la fase de exploración científica
+            print("=== EXPLORACIÓN ===")
+            bitacora = explorar(recursos)
+            mostrar_resumen_exploracion(bitacora, recursos)
+            puntos_totales = calcular_puntos(bitacora)
+
+            # Ejecución de la fase de regreso o supervivencia
+            print("=== REGRESO ===")
+            resultado = regresar(recursos, dias_viaje, tripulantes)
+        else:
+            print("Lanzamiento no autorizado. La misión debe ser revisada.")
+            resultado = RESULTADOS[3]
+
+    mision = [numero, nombre_mision, nombre_destino, resultado, puntos_totales]
+    mostrar_reporte(mision, bitacora)
+    return mision
+
+
+# ------------------------------------------------------------------------------
+# COMPONENTE F: MENÚ PRINCIPAL E HISTORIAL DE MISIONES
+# ------------------------------------------------------------------------------
+
+def mostrar_menu_principal():
+    # Salida de resultados: menú principal para grupos de 1 o 2 personas
+    print("===== MISIÓN ÓRBITA =====")
+    print("1. Planificar y ejecutar una misión")
+    print("2. Ver historial de misiones")
+    print("3. Salir")
+
+
+def obtener_puntos_mision(mision):
+    # Procesamiento: función clave (key) para ordenar el historial por puntos
+    puntos = mision[MIS_PUNTOS]
+    return puntos
+
+
+def ordenar_historial(historial):
+    # Procesamiento: ordena una copia del historial de mayor a menor puntaje
+    historial_ordenado = sorted(
+        historial, key=obtener_puntos_mision, reverse=True
+    )
+    return historial_ordenado
+
+
+def linea_mision(mision):
+    # Procesamiento: formatea una fila del historial como cadena de texto
+    texto = (
+        f"#{mision[MIS_NUMERO]} {mision[MIS_NOMBRE]} | "
+        f"{mision[MIS_DESTINO]} | {mision[MIS_RESULTADO]} | "
+        f"{mision[MIS_PUNTOS]} puntos"
+    )
+    return texto
+
+
+def mostrar_historial(historial):
+    # Salida de resultados: imprime el historial de misiones ordenado por puntos
+    print("=== HISTORIAL DE MISIONES ===")
+    if len(historial) == 0:
+        print("No hay misiones registradas.")
+    else:
+        historial_ordenado = ordenar_historial(historial)
+        for mision in historial_ordenado:
+            print(linea_mision(mision))
+
+
+def main():
+    # Programa principal: controla el historial y el ciclo del menú principal
+    historial = []
+    continuar = True
+
+    while continuar:
+        mostrar_menu_principal()
+        opcion = int(input("Seleccione una opción: "))
+
+        if opcion == OPCION_MENU_EJECUTAR:
+            numero_mision = len(historial) + 1
+            nueva_mision = ejecutar_mision(numero_mision)
+            historial.append(nueva_mision)
+        elif opcion == OPCION_MENU_HISTORIAL:
+            mostrar_historial(historial)
+        elif opcion == OPCION_MENU_SALIR:
+            continuar = False
+        else:
+            print("Opción no válida.")
+
+    print("Fin del sistema Misión Órbita.")
+
+
+main()
